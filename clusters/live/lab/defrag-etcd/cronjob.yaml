@@ -7,6 +7,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: defrag-etcd
         spec:
           containers:
           - name: defrag-etcd
@@ -18,8 +21,15 @@ spec:
               - |
                 #!/usr/bin/env bash
 
-                oc get pods -l app=etcd -n openshift-etcd --no-headers -o custom-columns=":metadata.name" | while read -r pod ; do
-                    oc exec -n openshift-etcd $pod --container etcdctl  -- sh -c "unset ETCDCTL_ENDPOINTS && etcdctl --command-timeout=30s --endpoints=https://localhost:2379 defrag"
-                done
+                set -euo pipefail
+                members=$(oc get pods -n openshift-etcd -l app=etcd -o name)
+                if [[ -z "$members" ]]; then
+                  echo "No etcd members found" >&2
+                  exit 1
+                fi
+                while IFS= read -r member; do
+                  oc exec -n openshift-etcd "$member" -c etcdctl -- sh -c \
+                    'unset ETCDCTL_ENDPOINTS; exec etcdctl --command-timeout=30s --endpoints=https://localhost:2379 defrag'
+                done <<< "$members"
           serviceAccountName: defrag-etcd
           restartPolicy: OnFailure
